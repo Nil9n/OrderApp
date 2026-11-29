@@ -3,24 +3,27 @@ package com.example.orderapp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -28,17 +31,18 @@ import androidx.compose.ui.unit.dp
 fun OrderScreen(
     order: Order?,
     onAction: (OrderAction) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    onNavigateBack: () -> Unit
 ) {
     Scaffold(
-        modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = { Text(order?.title ?: "Заказ не найден") },
                 navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("← Назад")
+                    IconButton(onClick = onNavigateBack) {
+                        Text(
+                            text = "←",
+                            style = MaterialTheme.typography.titleLarge
+                        )
                     }
                 }
             )
@@ -52,157 +56,175 @@ fun OrderScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Заказ удалён.")
-                Button(onClick = onBack) { Text("К списку заказов") }
+                Text("Заказ не найден.")
+                Button(onClick = onNavigateBack) {
+                    Text("Назад")
+                }
             }
             return@Scaffold
         }
 
         Column(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            StatusCard(order)
-            WarningBanner(order)
-
-            Card {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Состав и адрес", style = MaterialTheme.typography.titleMedium)
-                    if (order.canToggleAddress || order.canAddItem || order.canRemoveItem) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { onAction(OrderAction.AddItem(order.id)) },
-                                enabled = order.canAddItem
-                            ) {
-                                Text("+ Товар")
-                            }
-                            OutlinedButton(
-                                onClick = { onAction(OrderAction.RemoveItem(order.id)) },
-                                enabled = order.canRemoveItem
-                            ) {
-                                Text("− Товар")
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { onAction(OrderAction.ToggleAddress(order.id)) },
-                            enabled = order.canToggleAddress
-                        ) {
-                            Text(if (order.hasAddress) "Стереть адрес" else "Указать адрес")
-                        }
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (order.isSpecial) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                     } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Статус: ${order.status.title}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text("Товаров: ${order.items} шт. (по $ITEM_PRICE ₽)")
+                    Text("Сумма заказа: ${order.total} ₽ (минимум для оплаты: $MIN_ORDER_SUM ₽)")
+                    Text("Оплачено: ${order.paidAmount} ₽")
+                    Text("Адрес указан: ${if (order.hasAddress) "Да" else "Нет"}")
+                    Text("Дней на возврат: ${order.returnDaysLeft}")
+
+                    order.specialLabel?.let { label ->
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            "🔒 Изменение состава и адреса недоступно",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = label,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
 
-            Text("Действия", style = MaterialTheme.typography.titleMedium)
+            Card(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Действия", style = MaterialTheme.typography.titleMedium)
 
-            Button(
-                onClick = { onAction(OrderAction.Pay(order.id)) },
-                enabled = order.canPay,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Оплатить ${order.total} ₽")
-            }
-            order.payHint?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-            Button(
-                onClick = { onAction(OrderAction.Ship(order.id)) },
-                enabled = order.canShip,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Отправить")
-            }
-            if (order.status == OrderStatus.Paid && !order.hasAddress) {
-                Text(
-                    "Адрес стёрт — отправка невозможна, укажите адрес",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Button(
-                onClick = { onAction(OrderAction.ConfirmDelivery(order.id)) },
-                enabled = order.canConfirmDelivery,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Подтвердить получение") }
-            Button(
-                onClick = { onAction(OrderAction.SkipDay(order.id)) },
-                enabled = order.canSkipDay,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Прошёл день") }
-            Button(
-                onClick = { onAction(OrderAction.ReturnOrder(order.id)) },
-                enabled = order.canReturn,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Вернуть заказ") }
-            Button(
-                onClick = { onAction(OrderAction.Cancel(order.id)) },
-                enabled = order.canCancel,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Отменить заказ") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onAction(OrderAction.RemoveItem(order.id)) },
+                            enabled = order.canRemoveItem,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("- Товар")
+                        }
+                        OutlinedButton(
+                            onClick = { onAction(OrderAction.AddItem(order.id)) },
+                            enabled = order.canAddItem,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("+ Товар")
+                        }
+                    }
 
-            OutlinedButton(
-                onClick = { onAction(OrderAction.Reset(order.id)) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Сбросить")
+                    OutlinedButton(
+                        onClick = { onAction(OrderAction.ToggleAddress(order.id)) },
+                        enabled = order.canToggleAddress,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (order.hasAddress) "Убрать адрес" else "Указать адрес")
+                    }
+
+                    Button(
+                        onClick = { onAction(OrderAction.PayOrder(order.id)) },
+                        enabled = order.canPay,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Оплатить ${order.total} ₽")
+                    }
+
+                    if (order.status == OrderStatus.Created && (!order.hasAddress || order.total < MIN_ORDER_SUM)) {
+                        Text(
+                            text = if (!order.hasAddress) {
+                                "Для оплаты укажите адрес"
+                            } else {
+                                "Сумма заказа должна быть не менее $MIN_ORDER_SUM ₽"
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    Button(
+                        onClick = { onAction(OrderAction.ShipOrder(order.id)) },
+                        enabled = order.canShip,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Отправить")
+                    }
+
+                    if (order.status == OrderStatus.Paid && (!order.hasAddress || !order.isPaid)) {
+                        Text(
+                            text = "Для отправки нужен указанный адрес и подтверждённая оплата",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    Button(
+                        onClick = { onAction(OrderAction.DeliverOrder(order.id)) },
+                        enabled = order.canDeliver,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Подтвердить получение")
+                    }
+
+                    OutlinedButton(
+                        onClick = { onAction(OrderAction.AdvanceDay(order.id)) },
+                        enabled = order.canAdvanceDay,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Прошёл день")
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onAction(OrderAction.ReturnOrder(order.id)) },
+                            enabled = order.canReturn,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Возврат")
+                        }
+                        OutlinedButton(
+                            onClick = { onAction(OrderAction.CancelOrder(order.id)) },
+                            enabled = order.canCancel,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Отменить")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { onAction(OrderAction.ResetOrder(order.id)) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Сбросить")
+                    }
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun StatusCard(order: Order) {
-    val colors = MaterialTheme.colorScheme
-    val container = when (order.status) {
-        OrderStatus.Cancelled -> colors.errorContainer
-        OrderStatus.Returned -> colors.tertiaryContainer
-        OrderStatus.Delivered -> colors.primaryContainer
-        OrderStatus.Shipped -> colors.secondaryContainer
-        else -> colors.surfaceVariant
-    }
-    Card(colors = CardDefaults.cardColors(containerColor = container), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Статус: ${order.status.title}", style = MaterialTheme.typography.titleLarge)
-            Text("Товаров: ${order.items} × $ITEM_PRICE ₽ = ${order.total} ₽")
-            Text("Адрес: ${if (order.hasAddress) "указан" else "не указан"}")
-            Text("Оплачено: ${order.paidAmount} ₽")
-            if (order.status == OrderStatus.Delivered) {
-                Text("Дней на возврат: ${order.returnDaysLeft}")
-            }
-        }
-    }
-}
-
-@Composable
-private fun WarningBanner(order: Order) {
-    val text = when {
-        order.status == OrderStatus.Cancelled -> "Заказ отменён. Дальнейшие действия невозможны."
-        order.status == OrderStatus.Returned -> "Заказ возвращён, деньги возвращены."
-        order.status == OrderStatus.Delivered && order.returnDaysLeft == 0 ->
-            "Срок возврата истёк, вернуть заказ нельзя."
-        order.status == OrderStatus.Delivered && order.returnDaysLeft == 1 ->
-            "Остался последний день на возврат!"
-        order.status == OrderStatus.Shipped -> "Заказ в пути — отменить его уже нельзя."
-        else -> null
-    } ?: return
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            "⚠ $text",
-            modifier = Modifier.padding(12.dp),
-            color = MaterialTheme.colorScheme.onErrorContainer
-        )
     }
 }

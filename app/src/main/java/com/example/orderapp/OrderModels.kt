@@ -1,7 +1,5 @@
 package com.example.orderapp
 
-import androidx.compose.runtime.Immutable
-
 const val ITEM_PRICE = 500
 const val MIN_ORDER_SUM = 1000
 const val MAX_ITEMS = 10
@@ -16,17 +14,63 @@ enum class OrderStatus(val title: String) {
     Returned("Возвращён")
 }
 
-@Immutable
 data class Order(
-    val id: String = "1042",
-    val title: String = "Заказ №1042",
+    val id: String,
+    val title: String,
     val status: OrderStatus = OrderStatus.Created,
-    val items: Int = 1,
+    val items: Int = 2,
     val hasAddress: Boolean = false,
     val paidAmount: Int = 0,
-    val returnDaysLeft: Int = 0
+    val returnDaysLeft: Int = RETURN_WINDOW_DAYS
 ) {
+    init {
+        require(id.isNotBlank()) { "ID заказа не может быть пустым" }
+        require(title.isNotBlank()) { "Название заказа не может быть пустым" }
+        require(items in 1..MAX_ITEMS) {
+            "Количество товаров должно быть от 1 до $MAX_ITEMS, получено: $items"
+        }
+        require(paidAmount >= 0) {
+            "Оплаченная сумма не может быть отрицательной: $paidAmount"
+        }
+        require(returnDaysLeft in 0..RETURN_WINDOW_DAYS) {
+            "Срок возврата должен быть от 0 до $RETURN_WINDOW_DAYS дней, получено: $returnDaysLeft"
+        }
+        if (paidAmount > 0) {
+            require(status != OrderStatus.Created) {
+                "Заказ в статусе '${status.title}' не может иметь оплаченную сумму"
+            }
+            require(paidAmount >= MIN_ORDER_SUM) {
+                "Оплаченная сумма не может быть меньше $MIN_ORDER_SUM ₽"
+            }
+        }
+        if (status == OrderStatus.Paid || status == OrderStatus.Shipped || status == OrderStatus.Delivered) {
+            require(hasAddress) {
+                "Для статуса '${status.title}' должен быть указан адрес"
+            }
+            require(paidAmount >= total && paidAmount >= MIN_ORDER_SUM) {
+                "Для статуса '${status.title}' сумма оплаты ($paidAmount) должна покрывать заказ ($total)"
+            }
+        }
+        if (status == OrderStatus.Cancelled || status == OrderStatus.Returned) {
+            require(paidAmount == 0) {
+                "После отмены или возврата оплаченная сумма должна быть равна 0"
+            }
+        }
+    }
+
     val total: Int get() = items * ITEM_PRICE
+
+    val isPaid: Boolean get() = paidAmount >= total && total >= MIN_ORDER_SUM
+
+    val canAddItem: Boolean get() = status == OrderStatus.Created && items < MAX_ITEMS
+    val canRemoveItem: Boolean get() = status == OrderStatus.Created && items > 1
+    val canToggleAddress: Boolean get() = status == OrderStatus.Created || status == OrderStatus.Paid
+    val canPay: Boolean get() = status == OrderStatus.Created && hasAddress && total >= MIN_ORDER_SUM
+    val canShip: Boolean get() = status == OrderStatus.Paid && hasAddress && isPaid
+    val canDeliver: Boolean get() = status == OrderStatus.Shipped
+    val canAdvanceDay: Boolean get() = status == OrderStatus.Delivered && returnDaysLeft > 0
+    val canReturn: Boolean get() = status == OrderStatus.Delivered && returnDaysLeft > 0
+    val canCancel: Boolean get() = status == OrderStatus.Created || status == OrderStatus.Paid
 
     val isSpecial: Boolean
         get() = status == OrderStatus.Cancelled ||
@@ -44,52 +88,107 @@ data class Order(
             else -> null
         }
 
-    private val isEditable get() = status == OrderStatus.Created || status == OrderStatus.Paid
+    fun addItem(): Order {
+        if (!canAddItem) return this
+        return copy(items = items + 1)
+    }
 
-    val canAddItem get() = status == OrderStatus.Created && items < MAX_ITEMS
-    val canRemoveItem get() = status == OrderStatus.Created && items > 1
-    val canToggleAddress get() = isEditable
-    val canPay get() = status == OrderStatus.Created && hasAddress && total >= MIN_ORDER_SUM
-    val canShip get() = status == OrderStatus.Paid && hasAddress
-    val canConfirmDelivery get() = status == OrderStatus.Shipped
-    val canCancel get() = status == OrderStatus.Created || status == OrderStatus.Paid
-    val canReturn get() = status == OrderStatus.Delivered && returnDaysLeft > 0
-    val canSkipDay get() = status == OrderStatus.Delivered && returnDaysLeft > 0
+    fun removeItem(): Order {
+        if (!canRemoveItem) return this
+        return copy(items = items - 1)
+    }
 
-    fun addItem() = if (canAddItem) copy(items = items + 1) else this
-    fun removeItem() = if (canRemoveItem) copy(items = items - 1) else this
-    fun toggleAddress() = if (canToggleAddress) copy(hasAddress = !hasAddress) else this
-    fun pay() = if (canPay) copy(status = OrderStatus.Paid, paidAmount = total) else this
-    fun ship() = if (canShip) copy(status = OrderStatus.Shipped) else this
-    fun confirmDelivery() =
-        if (canConfirmDelivery) copy(status = OrderStatus.Delivered, returnDaysLeft = RETURN_WINDOW_DAYS) else this
-    fun cancel() = if (canCancel) copy(status = OrderStatus.Cancelled, paidAmount = 0) else this
-    fun returnOrder() = if (canReturn) copy(status = OrderStatus.Returned, paidAmount = 0, returnDaysLeft = 0) else this
-    fun skipDay() = if (canSkipDay) copy(returnDaysLeft = returnDaysLeft - 1) else this
-    fun resetToInitial() = Order(id = id, title = title)
+    fun toggleAddress(): Order {
+        if (!canToggleAddress) return this
+        return copy(hasAddress = !hasAddress)
+    }
 
-    val payHint: String?
-        get() = when {
-            status != OrderStatus.Created -> null
-            !hasAddress -> "Для оплаты укажите адрес доставки"
-            total < MIN_ORDER_SUM -> "Минимальная сумма заказа — $MIN_ORDER_SUM ₽"
-            else -> null
-        }
+    fun pay(): Order {
+        if (!canPay) return this
+        return copy(
+            status = OrderStatus.Paid,
+            paidAmount = total
+        )
+    }
+
+    fun ship(): Order {
+        if (!canShip) return this
+        return copy(status = OrderStatus.Shipped)
+    }
+
+    fun deliver(): Order {
+        if (!canDeliver) return this
+        return copy(
+            status = OrderStatus.Delivered,
+            returnDaysLeft = RETURN_WINDOW_DAYS
+        )
+    }
+
+    fun advanceDay(): Order {
+        if (!canAdvanceDay) return this
+        return copy(returnDaysLeft = returnDaysLeft - 1)
+    }
+
+    fun returnOrder(): Order {
+        if (!canReturn) return this
+        return copy(
+            status = OrderStatus.Returned,
+            paidAmount = 0,
+            returnDaysLeft = 0
+        )
+    }
+
+    fun cancel(): Order {
+        if (!canCancel) return this
+        return copy(
+            status = OrderStatus.Cancelled,
+            paidAmount = 0
+        )
+    }
+
+    fun reset(): Order = Order(
+        id = id,
+        title = title,
+        status = OrderStatus.Created,
+        items = 2,
+        hasAddress = false,
+        paidAmount = 0,
+        returnDaysLeft = RETURN_WINDOW_DAYS
+    )
+}
+
+data class OrderListUiState(
+    val orders: List<Order> = emptyList()
+)
+
+sealed interface OrderAction {
+    data object AddOrder : OrderAction
+    data class DeleteOrder(val orderId: String) : OrderAction
+    data class AddItem(val orderId: String) : OrderAction
+    data class RemoveItem(val orderId: String) : OrderAction
+    data class ToggleAddress(val orderId: String) : OrderAction
+    data class PayOrder(val orderId: String) : OrderAction
+    data class ShipOrder(val orderId: String) : OrderAction
+    data class DeliverOrder(val orderId: String) : OrderAction
+    data class AdvanceDay(val orderId: String) : OrderAction
+    data class ReturnOrder(val orderId: String) : OrderAction
+    data class CancelOrder(val orderId: String) : OrderAction
+    data class ResetOrder(val orderId: String) : OrderAction
 }
 
 object InitialOrders {
     fun seed(): List<Order> = listOf(
-        Order("1042", "Заказ №1042", OrderStatus.Created, items = 1, hasAddress = false),
-        Order("1043", "Заказ №1043", OrderStatus.Paid, items = 3, hasAddress = true, paidAmount = 1500),
-        Order("1044", "Заказ №1044", OrderStatus.Shipped, items = 2, hasAddress = true, paidAmount = 1000),
-        Order("1045", "Заказ №1045", OrderStatus.Delivered, items = 4, hasAddress = true, paidAmount = 2000, returnDaysLeft = 1),
-        Order("1046", "Заказ №1046", OrderStatus.Cancelled, items = 2, hasAddress = true, paidAmount = 0),
-        Order("1047", "Заказ №1047", OrderStatus.Returned, items = 2, hasAddress = true, paidAmount = 0),
-        Order("1048", "Заказ №1048", OrderStatus.Created, items = 2, hasAddress = true),
-        Order("1049", "Заказ №1049", OrderStatus.Delivered, items = 3, hasAddress = true, paidAmount = 1500, returnDaysLeft = 3),
-        Order("1050", "Заказ №1050", OrderStatus.Paid, items = 2, hasAddress = false, paidAmount = 1000),
-        Order("1051", "Заказ №1051", OrderStatus.Created, items = 4, hasAddress = true),
-        Order("1052", "Заказ №1052", OrderStatus.Delivered, items = 2, hasAddress = true, paidAmount = 1000, returnDaysLeft = 0),
-        Order("1053", "Заказ №1053", OrderStatus.Created, items = 1, hasAddress = false)
+        Order("1042", "Заказ №1042", OrderStatus.Created, 2, hasAddress = true),
+        Order("1043", "Заказ №1043", OrderStatus.Created, 1, hasAddress = false),
+        Order("1044", "Заказ №1044", OrderStatus.Paid, 3, hasAddress = true, paidAmount = 1500),
+        Order("1045", "Заказ №1045", OrderStatus.Shipped, 2, hasAddress = true, paidAmount = 1000),
+        Order("1046", "Заказ №1046", OrderStatus.Delivered, 4, hasAddress = true, paidAmount = 2000, returnDaysLeft = 3),
+        Order("1047", "Заказ №1047", OrderStatus.Delivered, 2, hasAddress = true, paidAmount = 1000, returnDaysLeft = 1),
+        Order("1048", "Заказ №1048", OrderStatus.Delivered, 3, hasAddress = true, paidAmount = 1500, returnDaysLeft = 0),
+        Order("1049", "Заказ №1049", OrderStatus.Cancelled, 2, hasAddress = true, paidAmount = 0),
+        Order("1050", "Заказ №1050", OrderStatus.Returned, 2, hasAddress = true, paidAmount = 0, returnDaysLeft = 0),
+        Order("1051", "Заказ №1051", OrderStatus.Created, 5, hasAddress = true),
+        Order("1052", "Заказ №1052", OrderStatus.Paid, 2, hasAddress = true, paidAmount = 1000),
+        Order("1053", "Заказ №1053", OrderStatus.Shipped, 4, hasAddress = true, paidAmount = 2000)
     )
 }

@@ -45,7 +45,7 @@ fun OrderNavigation(
                 OrderScreen(
                     order = selectedOrder,
                     onAction = viewModel::onAction,
-                    onBack = {
+                    onNavigateBack = {
                         if (backStack.size > 1) {
                             backStack.removeAt(backStack.lastIndex)
                         }
