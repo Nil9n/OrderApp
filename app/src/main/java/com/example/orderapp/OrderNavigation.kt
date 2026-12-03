@@ -34,6 +34,8 @@ fun OrderNavigation(
             entry<OrderListKey> {
                 OrderListScreen(
                     orders = state.orders,
+                    catalogState = state.catalogState,
+                    statusBanner = state.statusBanner,
                     onAction = viewModel::onAction,
                     onOpenOrder = { orderId ->
                         backStack.add(OrderDetailKey(orderId))
@@ -42,8 +44,10 @@ fun OrderNavigation(
             }
             entry<OrderDetailKey> { key ->
                 val selectedOrder = state.orders.find { it.id == key.orderId }
+                val catalogItems = (state.catalogState as? CatalogUiState.Success)?.items.orEmpty()
                 OrderScreen(
                     order = selectedOrder,
+                    catalogItems = catalogItems,
                     onAction = viewModel::onAction,
                     onNavigateBack = {
                         if (backStack.size > 1) {

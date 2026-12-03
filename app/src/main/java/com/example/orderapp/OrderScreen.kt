@@ -14,7 +14,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun OrderScreen(
     order: Order?,
+    catalogItems: List<CatalogItem> = emptyList(),
     onAction: (OrderAction) -> Unit,
     onNavigateBack: () -> Unit
 ) {
@@ -91,7 +91,10 @@ fun OrderScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Text("Товаров: ${order.items} шт. (по $ITEM_PRICE ₽)")
+                    Text(
+                        text = "Позиция: ${order.catalogProductTitle ?: "Стандартный товар"}"
+                    )
+                    Text("Товаров: ${order.items} шт. (по ${order.unitPrice} ₽)")
                     Text("Сумма заказа: ${order.total} ₽ (минимум для оплаты: $MIN_ORDER_SUM ₽)")
                     Text("Оплачено: ${order.paidAmount} ₽")
                     Text("Адрес указан: ${if (order.hasAddress) "Да" else "Нет"}")
@@ -104,6 +107,28 @@ fun OrderScreen(
                             color = MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                }
+            }
+
+            if (order.canSelectCatalogItem && catalogItems.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Подставить товар из каталога",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        catalogItems.take(5).forEach { item ->
+                            OutlinedButton(
+                                onClick = { onAction(OrderAction.SelectCatalogItem(order.id, item)) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("${item.title} — ${item.priceRub} ₽")
+                            }
+                        }
                     }
                 }
             }

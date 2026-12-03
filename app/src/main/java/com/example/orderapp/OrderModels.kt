@@ -19,6 +19,8 @@ data class Order(
     val title: String,
     val status: OrderStatus = OrderStatus.Created,
     val items: Int = 2,
+    val unitPrice: Int = ITEM_PRICE,
+    val catalogProductTitle: String? = null,
     val hasAddress: Boolean = false,
     val paidAmount: Int = 0,
     val returnDaysLeft: Int = RETURN_WINDOW_DAYS
@@ -28,6 +30,9 @@ data class Order(
         require(title.isNotBlank()) { "Название заказа не может быть пустым" }
         require(items in 1..MAX_ITEMS) {
             "Количество товаров должно быть от 1 до $MAX_ITEMS, получено: $items"
+        }
+        require(unitPrice > 0) {
+            "Цена товара должна быть положительной, получено: $unitPrice"
         }
         require(paidAmount >= 0) {
             "Оплаченная сумма не может быть отрицательной: $paidAmount"
@@ -58,12 +63,13 @@ data class Order(
         }
     }
 
-    val total: Int get() = items * ITEM_PRICE
+    val total: Int get() = items * unitPrice
 
     val isPaid: Boolean get() = paidAmount >= total && total >= MIN_ORDER_SUM
 
     val canAddItem: Boolean get() = status == OrderStatus.Created && items < MAX_ITEMS
     val canRemoveItem: Boolean get() = status == OrderStatus.Created && items > 1
+    val canSelectCatalogItem: Boolean get() = status == OrderStatus.Created
     val canToggleAddress: Boolean get() = status == OrderStatus.Created || status == OrderStatus.Paid
     val canPay: Boolean get() = status == OrderStatus.Created && hasAddress && total >= MIN_ORDER_SUM
     val canShip: Boolean get() = status == OrderStatus.Paid && hasAddress && isPaid
@@ -96,6 +102,14 @@ data class Order(
     fun removeItem(): Order {
         if (!canRemoveItem) return this
         return copy(items = items - 1)
+    }
+
+    fun applyCatalogItem(product: CatalogItem): Order {
+        if (!canSelectCatalogItem) return this
+        return copy(
+            catalogProductTitle = product.title,
+            unitPrice = product.priceRub
+        )
     }
 
     fun toggleAddress(): Order {
@@ -151,6 +165,8 @@ data class Order(
         title = title,
         status = OrderStatus.Created,
         items = 2,
+        unitPrice = ITEM_PRICE,
+        catalogProductTitle = null,
         hasAddress = false,
         paidAmount = 0,
         returnDaysLeft = RETURN_WINDOW_DAYS
@@ -158,7 +174,9 @@ data class Order(
 }
 
 data class OrderListUiState(
-    val orders: List<Order> = emptyList()
+    val orders: List<Order> = emptyList(),
+    val catalogState: CatalogUiState = CatalogUiState.Idle,
+    val statusBanner: String? = null
 )
 
 sealed interface OrderAction {
@@ -166,6 +184,7 @@ sealed interface OrderAction {
     data class DeleteOrder(val orderId: String) : OrderAction
     data class AddItem(val orderId: String) : OrderAction
     data class RemoveItem(val orderId: String) : OrderAction
+    data class SelectCatalogItem(val orderId: String, val item: CatalogItem) : OrderAction
     data class ToggleAddress(val orderId: String) : OrderAction
     data class PayOrder(val orderId: String) : OrderAction
     data class ShipOrder(val orderId: String) : OrderAction
@@ -174,6 +193,8 @@ sealed interface OrderAction {
     data class ReturnOrder(val orderId: String) : OrderAction
     data class CancelOrder(val orderId: String) : OrderAction
     data class ResetOrder(val orderId: String) : OrderAction
+    data object LoadCatalog : OrderAction
+    data object RetryCatalog : OrderAction
 }
 
 object InitialOrders {
