@@ -1,4 +1,4 @@
-package com.example.orderapp
+package com.example.orderapp.its_ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -8,6 +8,8 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import com.example.orderapp.model.CatalogUiState
+import com.example.orderapp.viewmodel.OrderViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -47,7 +49,9 @@ fun OrderNavigation(
                 val catalogItems = (state.catalogState as? CatalogUiState.Success)?.items.orEmpty()
                 OrderScreen(
                     order = selectedOrder,
+                    catalogState = state.catalogState,
                     catalogItems = catalogItems,
+                    statusBanner = state.statusBanner,
                     onAction = viewModel::onAction,
                     onNavigateBack = {
                         if (backStack.size > 1) {

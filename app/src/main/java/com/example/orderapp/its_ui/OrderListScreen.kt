@@ -1,4 +1,4 @@
-package com.example.orderapp
+package com.example.orderapp.its_ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -28,6 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.orderapp.model.CatalogUiState
+import com.example.orderapp.model.Order
+import com.example.orderapp.model.OrderAction
+import com.example.orderapp.model.OrderStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,7 +209,7 @@ private fun CatalogStatusCard(
 
                 is CatalogUiState.Error -> {
                     Text(
-                        text = "Ошибка сети: ${catalogState.message}",
+                        text = "${catalogState.message} (попыток: ${catalogState.attemptsMade})",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.error

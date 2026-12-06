@@ -1,7 +1,20 @@
-package com.example.orderapp
+package com.example.orderapp.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.orderapp.model.CatalogErrorKind
+import com.example.orderapp.model.CatalogItem
+import com.example.orderapp.model.CatalogUiState
+import com.example.orderapp.model.ITEM_PRICE
+import com.example.orderapp.model.InitialOrders
+import com.example.orderapp.model.Order
+import com.example.orderapp.model.OrderAction
+import com.example.orderapp.model.OrderListUiState
+import com.example.orderapp.model.OrderStatus
+import com.example.orderapp.model.RETURN_WINDOW_DAYS
+import com.example.orderapp.network.CatalogFetchResult
+import com.example.orderapp.network.CatalogLoadFailure
+import com.example.orderapp.network.CatalogRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,47 +74,71 @@ class OrderViewModel(
                 )
             }
 
-            val result = catalogRepository.loadCatalogWithRetry { attempt, isRetrying ->
+            when (val result = catalogRepository.loadCatalogWithRetry { attempt, isRetrying ->
                 if (isRetrying) {
                     _uiState.update { state ->
                         state.copy(
                             catalogState = CatalogUiState.Loading,
-                            statusBanner = "Временный сбой сети — повторная попытка #$attempt..."
+                            statusBanner = "Повторная попытка #$attempt..."
                         )
                     }
                 }
-            }
+            }) {
+                is CatalogFetchResult.Success -> {
+                    cachedCatalog = result.items
+                    _uiState.update { state ->
+                        state.copy(
+                            catalogState = CatalogUiState.Success(
+                                items = result.items,
+                                fromCache = false
+                            ),
+                            statusBanner = "Каталог обновлён (${result.items.size} товаров)"
+                        )
+                    }
+                }
 
-            result.onSuccess { items ->
-                cachedCatalog = items
-                _uiState.update { state ->
-                    state.copy(
-                        catalogState = CatalogUiState.Success(items = items, fromCache = false),
-                        statusBanner = "Каталог обновлён (${items.size} товаров)"
-                    )
-                }
-            }.onFailure { error ->
-                val message = error.message ?: "Ошибка загрузки каталога"
-                _uiState.update { state ->
-                    val fallbackState = if (cachedCatalog.isNotEmpty()) {
-                        CatalogUiState.Success(items = cachedCatalog, fromCache = true)
-                    } else {
-                        CatalogUiState.Error(
-                            message = message,
-                            attemptsMade = 3,
-                            canRetry = true
+                is CatalogFetchResult.Failure -> {
+                    val failure = result.failure
+                    val bannerText = buildFailureBanner(failure, hasCache = cachedCatalog.isNotEmpty())
+                    _uiState.update { state ->
+                        val nextCatalogState = if (cachedCatalog.isNotEmpty()) {
+                            CatalogUiState.Success(
+                                items = cachedCatalog,
+                                fromCache = true,
+                                warningMessage = bannerText
+                            )
+                        } else {
+                            CatalogUiState.Error(
+                                message = failure.message,
+                                errorKind = failure.errorKind,
+                                attemptsMade = failure.attemptsMade,
+                                canRetry = true
+                            )
+                        }
+                        state.copy(
+                            catalogState = nextCatalogState,
+                            statusBanner = bannerText
                         )
                     }
-                    state.copy(
-                        catalogState = fallbackState,
-                        statusBanner = if (cachedCatalog.isNotEmpty()) {
-                            "Нет сети — используется сохранённый каталог (${cachedCatalog.size} шт.)"
-                        } else {
-                            message
-                        }
-                    )
                 }
             }
+        }
+    }
+
+    private fun buildFailureBanner(
+        failure: CatalogLoadFailure,
+        hasCache: Boolean
+    ): String {
+        val reason = when (val kind = failure.errorKind) {
+            CatalogErrorKind.Network -> "Нет сети"
+            is CatalogErrorKind.Http -> "Ошибка сервера (HTTP ${kind.code})"
+            CatalogErrorKind.Serialization -> "Ошибка формата ответа сервера"
+            CatalogErrorKind.EmptyData -> "Сервер вернул пустой каталог"
+        }
+        return if (hasCache) {
+            "$reason — используется сохранённый каталог (${cachedCatalog.size} шт.)"
+        } else {
+            "$reason (попыток: ${failure.attemptsMade})"
         }
     }
 

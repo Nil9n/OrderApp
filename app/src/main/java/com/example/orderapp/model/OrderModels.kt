@@ -1,4 +1,4 @@
-package com.example.orderapp
+package com.example.orderapp.model
 
 const val ITEM_PRICE = 500
 const val MIN_ORDER_SUM = 1000
@@ -70,7 +70,7 @@ data class Order(
     val canAddItem: Boolean get() = status == OrderStatus.Created && items < MAX_ITEMS
     val canRemoveItem: Boolean get() = status == OrderStatus.Created && items > 1
     val canSelectCatalogItem: Boolean get() = status == OrderStatus.Created
-    val canToggleAddress: Boolean get() = status == OrderStatus.Created || status == OrderStatus.Paid
+    val canToggleAddress: Boolean get() = status == OrderStatus.Created
     val canPay: Boolean get() = status == OrderStatus.Created && hasAddress && total >= MIN_ORDER_SUM
     val canShip: Boolean get() = status == OrderStatus.Paid && hasAddress && isPaid
     val canDeliver: Boolean get() = status == OrderStatus.Shipped
