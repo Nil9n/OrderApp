@@ -2,8 +2,8 @@ package com.example.orderapp.its_ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -20,7 +20,7 @@ data class OrderDetailKey(val orderId: String) : NavKey
 
 @Composable
 fun OrderNavigation(
-    viewModel: OrderViewModel = viewModel()
+    viewModel: OrderViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(OrderListKey)

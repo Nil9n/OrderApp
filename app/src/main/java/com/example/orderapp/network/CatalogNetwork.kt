@@ -1,5 +1,7 @@
 package com.example.orderapp.network
 
+import com.example.orderapp.data.local.CatalogCacheEntity
+import com.example.orderapp.data.local.OrderDao
 import com.example.orderapp.model.CatalogErrorKind
 import com.example.orderapp.model.CatalogItem
 import kotlinx.coroutines.CancellationException
@@ -12,12 +14,22 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.math.roundToInt
 
 private const val CATALOG_URL = "https://dummyjson.com/products?limit=15"
 private const val CONNECT_TIMEOUT_MS = 5_000
 private const val READ_TIMEOUT_MS = 5_000
 private const val MAX_RETRY_ATTEMPTS = 2
+private const val STALE_CACHE_THRESHOLD_MS = 15 * 60 * 1000L
+
+enum class NetworkSimulationMode(val label: String) {
+    Normal("Обычно"),
+    Slow("Медленный ответ (3.5с)"),
+    ServerError("Ошибка сервера (503)"),
+    Offline("Нет сети")
+}
 
 data class CatalogLoadFailure(
     val message: String,
@@ -26,7 +38,14 @@ data class CatalogLoadFailure(
 )
 
 sealed interface CatalogFetchResult {
-    data class Success(val items: List<CatalogItem>) : CatalogFetchResult
+    data class Success(
+        val items: List<CatalogItem>,
+        val fromCache: Boolean = false,
+        val isStale: Boolean = false,
+        val cachedAtMillis: Long? = null,
+        val warningMessage: String? = null
+    ) : CatalogFetchResult
+
     data class Failure(val failure: CatalogLoadFailure) : CatalogFetchResult
 }
 
@@ -64,10 +83,25 @@ private sealed class CatalogException(
         CatalogException("Сервер вернул пустой список товаров", CatalogErrorKind.EmptyData, retryable = false)
 }
 
-class CatalogRepository(
-    private val endpointUrl: String = CATALOG_URL,
-    private val json: Json = NetworkJson.instance
+@Singleton
+class CatalogRepository @Inject constructor(
+    private val orderDao: OrderDao
 ) {
+    private val endpointUrl: String = CATALOG_URL
+    private val json: Json = NetworkJson.instance
+
+    @Volatile
+    var simulationMode: NetworkSimulationMode = NetworkSimulationMode.Normal
+
+    suspend fun getCachedCatalogWithFreshness(): Triple<List<CatalogItem>, Long?, Boolean>? {
+        val cached = orderDao.getCatalogCacheOnce()
+        if (cached.isEmpty()) return null
+        val lastSync = orderDao.getLastCatalogSyncMillis() ?: cached.maxOf { it.cachedAtMillis }
+        val isStale = (System.currentTimeMillis() - lastSync) > STALE_CACHE_THRESHOLD_MS
+        val items = cached.map { CatalogItem(id = it.id, title = it.title, priceRub = it.priceRub) }
+        return Triple(items, lastSync, isStale)
+    }
+
     suspend fun loadCatalogWithRetry(
         onAttemptState: (attempt: Int, isRetrying: Boolean) -> Unit = { _, _ -> }
     ): CatalogFetchResult {
@@ -77,7 +111,23 @@ class CatalogRepository(
             onAttemptState(attempt, attempt > 1)
             try {
                 val items = fetchOnce()
-                return CatalogFetchResult.Success(items)
+                val now = System.currentTimeMillis()
+                orderDao.replaceCatalogCache(
+                    items.map { item ->
+                        CatalogCacheEntity(
+                            id = item.id,
+                            title = item.title,
+                            priceRub = item.priceRub,
+                            cachedAtMillis = now
+                        )
+                    }
+                )
+                return CatalogFetchResult.Success(
+                    items = items,
+                    fromCache = false,
+                    isStale = false,
+                    cachedAtMillis = now
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CatalogException) {
@@ -85,27 +135,68 @@ class CatalogRepository(
                 if (e.retryable && retriesUsed < MAX_RETRY_ATTEMPTS) {
                     delay(500L * attempt)
                 } else {
-                    return CatalogFetchResult.Failure(
-                        CatalogLoadFailure(
-                            message = e.message ?: "Ошибка загрузки каталога",
-                            errorKind = e.kind,
-                            attemptsMade = attempt
-                        )
+                    return fallbackToCacheOrFailure(
+                        message = e.message ?: "Ошибка загрузки каталога",
+                        kind = e.kind,
+                        attemptsMade = attempt
                     )
                 }
             } catch (e: Exception) {
-                return CatalogFetchResult.Failure(
-                    CatalogLoadFailure(
-                        message = e.message ?: "Непредвиденная ошибка",
-                        errorKind = CatalogErrorKind.Network,
-                        attemptsMade = attempt
-                    )
+                return fallbackToCacheOrFailure(
+                    message = e.message ?: "Непредвиденная ошибка",
+                    kind = CatalogErrorKind.Network,
+                    attemptsMade = attempt
                 )
             }
         }
     }
 
+    private suspend fun fallbackToCacheOrFailure(
+        message: String,
+        kind: CatalogErrorKind,
+        attemptsMade: Int
+    ): CatalogFetchResult {
+        val cachedInfo = getCachedCatalogWithFreshness()
+        if (cachedInfo != null) {
+            val (items, lastSync, isStale) = cachedInfo
+            val reason = when (kind) {
+                CatalogErrorKind.Network -> "Нет сети"
+                is CatalogErrorKind.Http -> "Ошибка сервера (HTTP ${kind.code})"
+                CatalogErrorKind.Serialization -> "Ошибка формата ответа"
+                CatalogErrorKind.EmptyData -> "Пустой ответ сервера"
+            }
+            val staleNote = if (isStale) " (кэш устарел)" else ""
+            return CatalogFetchResult.Success(
+                items = items,
+                fromCache = true,
+                isStale = isStale,
+                cachedAtMillis = lastSync,
+                warningMessage = "$reason — показан кэш$staleNote"
+            )
+        }
+        return CatalogFetchResult.Failure(
+            CatalogLoadFailure(
+                message = message,
+                errorKind = kind,
+                attemptsMade = attemptsMade
+            )
+        )
+    }
+
     private suspend fun fetchOnce(): List<CatalogItem> = withContext(Dispatchers.IO) {
+        when (simulationMode) {
+            NetworkSimulationMode.Offline -> {
+                throw CatalogException.TransientNetwork("Тестовый режим: нет сети")
+            }
+            NetworkSimulationMode.ServerError -> {
+                throw CatalogException.RetryableHttp(503)
+            }
+            NetworkSimulationMode.Slow -> {
+                delay(3_500L)
+            }
+            NetworkSimulationMode.Normal -> Unit
+        }
+
         val connection = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS

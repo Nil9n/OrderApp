@@ -2,6 +2,7 @@ package com.example.orderapp.its_ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,6 +27,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +39,8 @@ import com.example.orderapp.model.CatalogUiState
 import com.example.orderapp.model.Order
 import com.example.orderapp.model.OrderAction
 import com.example.orderapp.model.OrderStatus
+import com.example.orderapp.network.NetworkSimulationMode
+import com.example.orderapp.viewmodel.OrderSortOption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +52,10 @@ fun OrderListScreen(
     onOpenOrder: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedStatus by remember { mutableStateOf<OrderStatus?>(null) }
+    var selectedSort by remember { mutableStateOf(OrderSortOption.Newest) }
+    var selectedSimMode by remember { mutableStateOf(NetworkSimulationMode.Normal) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -69,8 +82,28 @@ fun OrderListScreen(
                 CatalogStatusCard(
                     catalogState = catalogState,
                     statusBanner = statusBanner,
+                    selectedSimMode = selectedSimMode,
+                    onSelectSimMode = { mode ->
+                        selectedSimMode = mode
+                        onAction(OrderAction.SelectSimulationMode(mode.name))
+                    },
                     onRetry = { onAction(OrderAction.RetryCatalog) },
                     onRefresh = { onAction(OrderAction.LoadCatalog) }
+                )
+            }
+
+            item(key = "filter_sort_card") {
+                FilterAndSortCard(
+                    selectedStatus = selectedStatus,
+                    selectedSort = selectedSort,
+                    onSelectStatus = { status ->
+                        selectedStatus = status
+                        onAction(OrderAction.SelectStatusFilter(status))
+                    },
+                    onSelectSort = { sort ->
+                        selectedSort = sort
+                        onAction(OrderAction.SelectSortOption(sort.key))
+                    }
                 )
             }
 
@@ -143,9 +176,74 @@ fun OrderListScreen(
 }
 
 @Composable
+private fun FilterAndSortCard(
+    selectedStatus: OrderStatus?,
+    selectedSort: OrderSortOption,
+    onSelectStatus: (OrderStatus?) -> Unit,
+    onSelectSort: (OrderSortOption) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Фильтр по статусу",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = selectedStatus == null,
+                    onClick = { onSelectStatus(null) },
+                    label = { Text("Все") }
+                )
+                OrderStatus.entries.forEach { status ->
+                    FilterChip(
+                        selected = selectedStatus == status,
+                        onClick = { onSelectStatus(status) },
+                        label = { Text(status.title) }
+                    )
+                }
+            }
+
+            Text(
+                text = "Сортировка",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OrderSortOption.entries.forEach { option ->
+                    FilterChip(
+                        selected = selectedSort == option,
+                        onClick = { onSelectSort(option) },
+                        label = { Text(option.label) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CatalogStatusCard(
     catalogState: CatalogUiState,
     statusBanner: String?,
+    selectedSimMode: NetworkSimulationMode,
+    onSelectSimMode: (NetworkSimulationMode) -> Unit,
     onRetry: () -> Unit,
     onRefresh: () -> Unit
 ) {
@@ -163,6 +261,26 @@ private fun CatalogStatusCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Text(
+                text = "Тестовый режим сети",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                NetworkSimulationMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = selectedSimMode == mode,
+                        onClick = { onSelectSimMode(mode) },
+                        label = { Text(mode.label) }
+                    )
+                }
+            }
+
             when (catalogState) {
                 CatalogUiState.Idle -> {
                     Text(
@@ -199,6 +317,14 @@ private fun CatalogStatusCard(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+                    catalogState.warningMessage?.let { warning ->
+                        Text(
+                            text = warning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     statusBanner?.let {
                         Text(text = it, style = MaterialTheme.typography.bodySmall)
                     }

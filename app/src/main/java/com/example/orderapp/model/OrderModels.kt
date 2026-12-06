@@ -180,6 +180,10 @@ data class OrderListUiState(
 )
 
 sealed interface OrderAction {
+
+    data class SelectStatusFilter(val status: OrderStatus?) : OrderAction
+    data class SelectSortOption(val sortKey: String) : OrderAction
+    data class SelectSimulationMode(val modeName: String) : OrderAction
     data object AddOrder : OrderAction
     data class DeleteOrder(val orderId: String) : OrderAction
     data class AddItem(val orderId: String) : OrderAction
