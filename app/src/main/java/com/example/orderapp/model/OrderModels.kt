@@ -23,7 +23,8 @@ data class Order(
     val catalogProductTitle: String? = null,
     val hasAddress: Boolean = false,
     val paidAmount: Int = 0,
-    val returnDaysLeft: Int = RETURN_WINDOW_DAYS
+    val returnDaysLeft: Int = RETURN_WINDOW_DAYS,
+    val createdAtMillis: Long = System.currentTimeMillis()
 ) {
     init {
         require(id.isNotBlank()) { "ID заказа не может быть пустым" }
@@ -169,18 +170,21 @@ data class Order(
         catalogProductTitle = null,
         hasAddress = false,
         paidAmount = 0,
-        returnDaysLeft = RETURN_WINDOW_DAYS
+        returnDaysLeft = RETURN_WINDOW_DAYS,
+        createdAtMillis = createdAtMillis
     )
 }
 
 data class OrderListUiState(
     val orders: List<Order> = emptyList(),
+    val selectedStatusFilter: OrderStatus? = null,
+    val selectedSortKey: String = "newest",
+    val simulationModeName: String = "Normal",
     val catalogState: CatalogUiState = CatalogUiState.Idle,
     val statusBanner: String? = null
 )
 
 sealed interface OrderAction {
-
     data class SelectStatusFilter(val status: OrderStatus?) : OrderAction
     data class SelectSortOption(val sortKey: String) : OrderAction
     data class SelectSimulationMode(val modeName: String) : OrderAction
@@ -202,18 +206,21 @@ sealed interface OrderAction {
 }
 
 object InitialOrders {
-    fun seed(): List<Order> = listOf(
-        Order("1042", "Заказ №1042", OrderStatus.Created, 2, hasAddress = true),
-        Order("1043", "Заказ №1043", OrderStatus.Created, 1, hasAddress = false),
-        Order("1044", "Заказ №1044", OrderStatus.Paid, 3, hasAddress = true, paidAmount = 1500),
-        Order("1045", "Заказ №1045", OrderStatus.Shipped, 2, hasAddress = true, paidAmount = 1000),
-        Order("1046", "Заказ №1046", OrderStatus.Delivered, 4, hasAddress = true, paidAmount = 2000, returnDaysLeft = 3),
-        Order("1047", "Заказ №1047", OrderStatus.Delivered, 2, hasAddress = true, paidAmount = 1000, returnDaysLeft = 1),
-        Order("1048", "Заказ №1048", OrderStatus.Delivered, 3, hasAddress = true, paidAmount = 1500, returnDaysLeft = 0),
-        Order("1049", "Заказ №1049", OrderStatus.Cancelled, 2, hasAddress = true, paidAmount = 0),
-        Order("1050", "Заказ №1050", OrderStatus.Returned, 2, hasAddress = true, paidAmount = 0, returnDaysLeft = 0),
-        Order("1051", "Заказ №1051", OrderStatus.Created, 5, hasAddress = true),
-        Order("1052", "Заказ №1052", OrderStatus.Paid, 2, hasAddress = true, paidAmount = 1000),
-        Order("1053", "Заказ №1053", OrderStatus.Shipped, 4, hasAddress = true, paidAmount = 2000)
-    )
+    fun seed(): List<Order> {
+        val base = System.currentTimeMillis() - 100_000L
+        return listOf(
+            Order("1042", "Заказ №1042", OrderStatus.Created, 2, hasAddress = true, createdAtMillis = base + 1),
+            Order("1043", "Заказ №1043", OrderStatus.Created, 1, hasAddress = false, createdAtMillis = base + 2),
+            Order("1044", "Заказ №1044", OrderStatus.Paid, 3, hasAddress = true, paidAmount = 1500, createdAtMillis = base + 3),
+            Order("1045", "Заказ №1045", OrderStatus.Shipped, 2, hasAddress = true, paidAmount = 1000, createdAtMillis = base + 4),
+            Order("1046", "Заказ №1046", OrderStatus.Delivered, 4, hasAddress = true, paidAmount = 2000, returnDaysLeft = 3, createdAtMillis = base + 5),
+            Order("1047", "Заказ №1047", OrderStatus.Delivered, 2, hasAddress = true, paidAmount = 1000, returnDaysLeft = 1, createdAtMillis = base + 6),
+            Order("1048", "Заказ №1048", OrderStatus.Delivered, 3, hasAddress = true, paidAmount = 1500, returnDaysLeft = 0, createdAtMillis = base + 7),
+            Order("1049", "Заказ №1049", OrderStatus.Cancelled, 2, hasAddress = true, paidAmount = 0, createdAtMillis = base + 8),
+            Order("1050", "Заказ №1050", OrderStatus.Returned, 2, hasAddress = true, paidAmount = 0, returnDaysLeft = 0, createdAtMillis = base + 9),
+            Order("1051", "Заказ №1051", OrderStatus.Created, 5, hasAddress = true, createdAtMillis = base + 10),
+            Order("1052", "Заказ №1052", OrderStatus.Paid, 2, hasAddress = true, paidAmount = 1000, createdAtMillis = base + 11),
+            Order("1053", "Заказ №1053", OrderStatus.Shipped, 4, hasAddress = true, paidAmount = 2000, createdAtMillis = base + 12)
+        )
+    }
 }

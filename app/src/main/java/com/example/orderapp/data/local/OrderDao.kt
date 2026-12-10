@@ -28,6 +28,12 @@ interface OrderDao {
         sortBy: String
     ): Flow<List<OrderEntity>>
 
+    @Query("SELECT * FROM orders WHERE id = :orderId LIMIT 1")
+    fun observeOrderById(orderId: String): Flow<OrderEntity?>
+
+    @Query("SELECT id FROM orders")
+    suspend fun getAllOrderIds(): List<String>
+
     @Query("SELECT COUNT(*) FROM orders")
     suspend fun countOrders(): Int
 

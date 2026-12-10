@@ -27,10 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -41,20 +38,27 @@ import com.example.orderapp.model.OrderAction
 import com.example.orderapp.model.OrderStatus
 import com.example.orderapp.network.NetworkSimulationMode
 import com.example.orderapp.viewmodel.OrderSortOption
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrderListScreen(
     orders: List<Order>,
+    selectedStatusFilter: OrderStatus?,
+    selectedSortKey: String,
+    simulationModeName: String,
     catalogState: CatalogUiState,
     statusBanner: String?,
     onAction: (OrderAction) -> Unit,
     onOpenOrder: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedStatus by remember { mutableStateOf<OrderStatus?>(null) }
-    var selectedSort by remember { mutableStateOf(OrderSortOption.Newest) }
-    var selectedSimMode by remember { mutableStateOf(NetworkSimulationMode.Normal) }
+    val selectedSort = OrderSortOption.entries.find { it.key == selectedSortKey }
+        ?: OrderSortOption.Newest
+    val selectedSimMode = NetworkSimulationMode.entries.find { it.name == simulationModeName }
+        ?: NetworkSimulationMode.Normal
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -84,7 +88,6 @@ fun OrderListScreen(
                     statusBanner = statusBanner,
                     selectedSimMode = selectedSimMode,
                     onSelectSimMode = { mode ->
-                        selectedSimMode = mode
                         onAction(OrderAction.SelectSimulationMode(mode.name))
                     },
                     onRetry = { onAction(OrderAction.RetryCatalog) },
@@ -94,14 +97,12 @@ fun OrderListScreen(
 
             item(key = "filter_sort_card") {
                 FilterAndSortCard(
-                    selectedStatus = selectedStatus,
+                    selectedStatus = selectedStatusFilter,
                     selectedSort = selectedSort,
                     onSelectStatus = { status ->
-                        selectedStatus = status
                         onAction(OrderAction.SelectStatusFilter(status))
                     },
                     onSelectSort = { sort ->
-                        selectedSort = sort
                         onAction(OrderAction.SelectSortOption(sort.key))
                     }
                 )
@@ -308,6 +309,11 @@ private fun CatalogStatusCard(
                 }
 
                 is CatalogUiState.Success -> {
+                    val formattedTime = remember(catalogState.cachedAtMillis) {
+                        catalogState.cachedAtMillis?.let { millis ->
+                            SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(millis))
+                        }
+                    }
                     Text(
                         text = if (catalogState.fromCache) {
                             "Каталог из кэша: ${catalogState.items.size} позиций"
@@ -317,6 +323,14 @@ private fun CatalogStatusCard(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+                    formattedTime?.let { timeStr ->
+                        val staleSuffix = if (catalogState.isStale) " (кэш устарел)" else ""
+                        Text(
+                            text = "Обновлён: $timeStr$staleSuffix",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     catalogState.warningMessage?.let { warning ->
                         Text(
                             text = warning,

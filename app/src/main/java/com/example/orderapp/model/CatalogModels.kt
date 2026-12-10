@@ -19,6 +19,8 @@ sealed interface CatalogUiState {
     data class Success(
         val items: List<CatalogItem>,
         val fromCache: Boolean = false,
+        val isStale: Boolean = false,
+        val cachedAtMillis: Long? = null,
         val warningMessage: String? = null
     ) : CatalogUiState
     data class Error(

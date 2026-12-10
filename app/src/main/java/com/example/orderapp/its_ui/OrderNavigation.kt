@@ -36,6 +36,9 @@ fun OrderNavigation(
             entry<OrderListKey> {
                 OrderListScreen(
                     orders = state.orders,
+                    selectedStatusFilter = state.selectedStatusFilter,
+                    selectedSortKey = state.selectedSortKey,
+                    simulationModeName = state.simulationModeName,
                     catalogState = state.catalogState,
                     statusBanner = state.statusBanner,
                     onAction = viewModel::onAction,
@@ -45,7 +48,9 @@ fun OrderNavigation(
                 )
             }
             entry<OrderDetailKey> { key ->
-                val selectedOrder = state.orders.find { it.id == key.orderId }
+                val selectedOrder by viewModel
+                    .observeOrder(key.orderId)
+                    .collectAsStateWithLifecycle(initialValue = state.orders.find { it.id == key.orderId })
                 val catalogItems = (state.catalogState as? CatalogUiState.Success)?.items.orEmpty()
                 OrderScreen(
                     order = selectedOrder,

@@ -1,5 +1,6 @@
 package com.example.orderapp.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.orderapp.data.local.OrderDao
@@ -18,13 +19,17 @@ import com.example.orderapp.network.CatalogFetchResult
 import com.example.orderapp.network.CatalogRepository
 import com.example.orderapp.network.NetworkSimulationMode
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -37,10 +42,12 @@ enum class OrderSortOption(val key: String, val label: String) {
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class OrderViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val orderDao: OrderDao,
     private val catalogRepository: CatalogRepository
 ) : ViewModel() {
 
+    private val prefs = appContext.getSharedPreferences("order_prefs", Context.MODE_PRIVATE)
     private var nextNumber: Int = 1054
     private var catalogJob: Job? = null
     private var latestCatalog: List<CatalogItem> = emptyList()
@@ -56,22 +63,32 @@ class OrderViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            if (orderDao.countOrders() == 0) {
+            val alreadySeeded = prefs.getBoolean("initial_seeded", false)
+            if (!alreadySeeded && orderDao.countOrders() == 0) {
                 val seeded = InitialOrders.seed()
                 orderDao.upsertOrders(seeded.map { it.toEntity() })
                 seeded.forEach { order ->
                     orderDao.insertOrderItem(order.toPrimaryItemEntity())
                 }
+                prefs.edit().putBoolean("initial_seeded", true).apply()
+            } else if (!alreadySeeded && orderDao.countOrders() > 0) {
+                prefs.edit().putBoolean("initial_seeded", true).apply()
             }
 
-            val cached = orderDao.getCatalogCacheOnce()
-            if (cached.isNotEmpty()) {
-                latestCatalog = cached.map { CatalogItem(it.id, it.title, it.priceRub) }
-                val lastSync = orderDao.getLastCatalogSyncMillis() ?: cached.maxOf { it.cachedAtMillis }
-                val isStale = (System.currentTimeMillis() - lastSync) > 15 * 60 * 1000L
+            val maxExistingId = orderDao.getAllOrderIds()
+                .mapNotNull { it.toIntOrNull() }
+                .maxOrNull()
+            nextNumber = ((maxExistingId ?: 1053) + 1).coerceAtLeast(1054)
+
+            val cachedInfo = catalogRepository.getCachedCatalogWithFreshness()
+            if (cachedInfo != null) {
+                val (items, lastSync, isStale) = cachedInfo
+                latestCatalog = items
                 catalogState.value = CatalogUiState.Success(
-                    items = latestCatalog,
+                    items = items,
                     fromCache = true,
+                    isStale = isStale,
+                    cachedAtMillis = lastSync,
                     warningMessage = if (isStale) {
                         "Кэш каталога устарел — обновите при наличии сети"
                     } else {
@@ -85,11 +102,17 @@ class OrderViewModel @Inject constructor(
                     .flatMapLatest { (filter, sort) ->
                         orderDao.observeFilteredOrders(filter, sort.key)
                     },
+                combine(statusFilter, sortOption, simulationMode) { filter, sort, sim ->
+                    Triple(filter, sort, sim)
+                },
                 catalogState,
                 statusBanner
-            ) { entities, catState, banner ->
+            ) { entities, (filter, sort, sim), catState, banner ->
                 OrderListUiState(
                     orders = entities.map { it.toDomain() },
+                    selectedStatusFilter = filter,
+                    selectedSortKey = sort.key,
+                    simulationModeName = sim.name,
                     catalogState = catState,
                     statusBanner = banner
                 )
@@ -101,19 +124,11 @@ class OrderViewModel @Inject constructor(
         startCatalogLoad(forceRestart = false)
     }
 
+    fun observeOrder(orderId: String): Flow<Order?> =
+        orderDao.observeOrderById(orderId).map { it?.toDomain() }
+
     fun onAction(action: OrderAction) {
         when (action) {
-            is OrderAction.SelectStatusFilter -> setStatusFilter(action.status)
-            is OrderAction.SelectSortOption -> {
-                val option = OrderSortOption.entries.find { it.key == action.sortKey }
-                    ?: OrderSortOption.Newest
-                setSortOption(option)
-            }
-            is OrderAction.SelectSimulationMode -> {
-                val mode = NetworkSimulationMode.entries.find { it.name == action.modeName }
-                    ?: NetworkSimulationMode.Normal
-                setSimulationMode(mode)
-            }
             OrderAction.AddOrder -> addOrder()
             is OrderAction.DeleteOrder -> deleteOrder(action.orderId)
             is OrderAction.AddItem -> updateOrder(action.orderId) { it.addItem() }
@@ -129,6 +144,17 @@ class OrderViewModel @Inject constructor(
             is OrderAction.ResetOrder -> updateOrder(action.orderId) { it.reset() }
             OrderAction.LoadCatalog -> loadCatalog()
             OrderAction.RetryCatalog -> retryCatalog()
+            is OrderAction.SelectStatusFilter -> setStatusFilter(action.status)
+            is OrderAction.SelectSortOption -> {
+                val option = OrderSortOption.entries.find { it.key == action.sortKey }
+                    ?: OrderSortOption.Newest
+                setSortOption(option)
+            }
+            is OrderAction.SelectSimulationMode -> {
+                val mode = NetworkSimulationMode.entries.find { it.name == action.modeName }
+                    ?: NetworkSimulationMode.Normal
+                setSimulationMode(mode)
+            }
         }
     }
 
@@ -151,7 +177,7 @@ class OrderViewModel @Inject constructor(
 
     fun selectCatalogItem(orderId: String, item: CatalogItem) {
         viewModelScope.launch {
-            val current = _uiState.value.orders.find { it.id == orderId } ?: return@launch
+            val current = orderDao.observeOrderById(orderId).firstOrNull()?.toDomain() ?: return@launch
             if (!current.canSelectCatalogItem) return@launch
             val updated = current.applyCatalogItem(item)
             orderDao.saveOrderWithItem(updated.toEntity(), updated.toPrimaryItemEntity())
@@ -172,7 +198,8 @@ class OrderViewModel @Inject constructor(
                 catalogProductTitle = defaultCatalogItem?.title,
                 hasAddress = false,
                 paidAmount = 0,
-                returnDaysLeft = RETURN_WINDOW_DAYS
+                returnDaysLeft = RETURN_WINDOW_DAYS,
+                createdAtMillis = System.currentTimeMillis()
             )
             orderDao.saveOrderWithItem(newOrder.toEntity(), newOrder.toPrimaryItemEntity())
         }
@@ -186,8 +213,8 @@ class OrderViewModel @Inject constructor(
 
     fun updateOrder(orderId: String, transform: (Order) -> Order) {
         viewModelScope.launch {
-            val current = _uiState.value.orders.find { it.id == orderId } ?: return@launch
-            val updated = transform(current)
+            val current = orderDao.observeOrderById(orderId).firstOrNull()?.toDomain() ?: return@launch
+            val updated = transform(current).copy(createdAtMillis = current.createdAtMillis)
             if (updated != current) {
                 orderDao.saveOrderWithItem(updated.toEntity(), updated.toPrimaryItemEntity())
             }
@@ -211,6 +238,8 @@ class OrderViewModel @Inject constructor(
                     catalogState.value = CatalogUiState.Success(
                         items = result.items,
                         fromCache = result.fromCache,
+                        isStale = result.isStale,
+                        cachedAtMillis = result.cachedAtMillis,
                         warningMessage = result.warningMessage
                     )
                     statusBanner.value = result.warningMessage
@@ -240,7 +269,8 @@ class OrderViewModel @Inject constructor(
         catalogProductTitle = catalogProductTitle,
         hasAddress = hasAddress,
         paidAmount = paidAmount,
-        returnDaysLeft = returnDaysLeft
+        returnDaysLeft = returnDaysLeft,
+        createdAtMillis = createdAtMillis
     )
 
     private fun Order.toPrimaryItemEntity(): OrderItemEntity = OrderItemEntity(
@@ -259,6 +289,7 @@ class OrderViewModel @Inject constructor(
         catalogProductTitle = catalogProductTitle,
         hasAddress = hasAddress,
         paidAmount = paidAmount,
-        returnDaysLeft = returnDaysLeft
+        returnDaysLeft = returnDaysLeft,
+        createdAtMillis = createdAtMillis
     )
 }
