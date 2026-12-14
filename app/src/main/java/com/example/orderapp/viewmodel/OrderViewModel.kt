@@ -3,7 +3,9 @@ package com.example.orderapp.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.example.orderapp.data.local.OrderDao
+import com.example.orderapp.data.local.OrderDatabase
 import com.example.orderapp.data.local.OrderEntity
 import com.example.orderapp.data.local.OrderItemEntity
 import com.example.orderapp.model.CatalogItem
@@ -39,16 +41,18 @@ enum class OrderSortOption(val key: String, val label: String) {
     Status("status", "По статусу")
 }
 
+private const val LAST_SEEDED_NUMBER = 1053
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class OrderViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    private val database: OrderDatabase,
     private val orderDao: OrderDao,
     private val catalogRepository: CatalogRepository
 ) : ViewModel() {
 
     private val prefs = appContext.getSharedPreferences("order_prefs", Context.MODE_PRIVATE)
-    private var nextNumber: Int = 1054
     private var catalogJob: Job? = null
     private var latestCatalog: List<CatalogItem> = emptyList()
 
@@ -61,24 +65,11 @@ class OrderViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(OrderListUiState())
     val uiState: StateFlow<OrderListUiState> = _uiState.asStateFlow()
 
+    private val seedJob: Job = viewModelScope.launch { seedIfNeeded() }
+
     init {
         viewModelScope.launch {
-            val alreadySeeded = prefs.getBoolean("initial_seeded", false)
-            if (!alreadySeeded && orderDao.countOrders() == 0) {
-                val seeded = InitialOrders.seed()
-                orderDao.upsertOrders(seeded.map { it.toEntity() })
-                seeded.forEach { order ->
-                    orderDao.insertOrderItem(order.toPrimaryItemEntity())
-                }
-                prefs.edit().putBoolean("initial_seeded", true).apply()
-            } else if (!alreadySeeded && orderDao.countOrders() > 0) {
-                prefs.edit().putBoolean("initial_seeded", true).apply()
-            }
-
-            val maxExistingId = orderDao.getAllOrderIds()
-                .mapNotNull { it.toIntOrNull() }
-                .maxOrNull()
-            nextNumber = ((maxExistingId ?: 1053) + 1).coerceAtLeast(1054)
+            seedJob.join()
 
             val cachedInfo = catalogRepository.getCachedCatalogWithFreshness()
             if (cachedInfo != null) {
@@ -122,6 +113,19 @@ class OrderViewModel @Inject constructor(
         }
 
         startCatalogLoad(forceRestart = false)
+    }
+
+    // Все заказы и их позиции записываются одной транзакцией: либо всё, либо ничего
+    private suspend fun seedIfNeeded() {
+        if (prefs.getBoolean("initial_seeded", false)) return
+        database.withTransaction {
+            if (orderDao.countOrders() == 0) {
+                InitialOrders.seed().forEach { order ->
+                    orderDao.saveOrderWithItem(order.toEntity(), order.toPrimaryItemEntity())
+                }
+            }
+        }
+        prefs.edit().putBoolean("initial_seeded", true).apply()
     }
 
     fun observeOrder(orderId: String): Flow<Order?> =
@@ -177,31 +181,39 @@ class OrderViewModel @Inject constructor(
 
     fun selectCatalogItem(orderId: String, item: CatalogItem) {
         viewModelScope.launch {
-            val current = orderDao.observeOrderById(orderId).firstOrNull()?.toDomain() ?: return@launch
-            if (!current.canSelectCatalogItem) return@launch
-            val updated = current.applyCatalogItem(item)
-            orderDao.saveOrderWithItem(updated.toEntity(), updated.toPrimaryItemEntity())
-            statusBanner.value = "Выбран товар: ${item.title} (${item.priceRub} ₽/шт.)"
+            var applied = false
+            modifyOrder(orderId) { order ->
+                applied = order.canSelectCatalogItem
+                order.applyCatalogItem(item)
+            }
+            if (applied) {
+                statusBanner.value = "Выбран товар: ${item.title} (${item.priceRub} ₽/шт.)"
+            }
         }
     }
 
     fun addOrder() {
         viewModelScope.launch {
-            val number = nextNumber++
+            seedJob.join()
             val defaultCatalogItem = latestCatalog.firstOrNull()
-            val newOrder = Order(
-                id = number.toString(),
-                title = "Заказ №$number",
-                status = OrderStatus.Created,
-                items = 2,
-                unitPrice = defaultCatalogItem?.priceRub ?: ITEM_PRICE,
-                catalogProductTitle = defaultCatalogItem?.title,
-                hasAddress = false,
-                paidAmount = 0,
-                returnDaysLeft = RETURN_WINDOW_DAYS,
-                createdAtMillis = System.currentTimeMillis()
-            )
-            orderDao.saveOrderWithItem(newOrder.toEntity(), newOrder.toPrimaryItemEntity())
+            // Номер выбирается и занимается внутри одной транзакции
+            database.withTransaction {
+                val number = maxOf(orderDao.getMaxOrderNumber() ?: 0, LAST_SEEDED_NUMBER) + 1
+                val newOrder = Order(
+                    id = number.toString(),
+                    title = "Заказ №$number",
+                    status = OrderStatus.Created,
+                    items = 2,
+                    unitPrice = defaultCatalogItem?.priceRub ?: ITEM_PRICE,
+                    catalogProductTitle = defaultCatalogItem?.title,
+                    hasAddress = false,
+                    paidAmount = 0,
+                    returnDaysLeft = RETURN_WINDOW_DAYS,
+                    createdAtMillis = System.currentTimeMillis()
+                )
+                orderDao.insertOrder(newOrder.toEntity())
+                orderDao.insertOrderItem(newOrder.toPrimaryItemEntity())
+            }
         }
     }
 
@@ -212,8 +224,14 @@ class OrderViewModel @Inject constructor(
     }
 
     fun updateOrder(orderId: String, transform: (Order) -> Order) {
-        viewModelScope.launch {
-            val current = orderDao.observeOrderById(orderId).firstOrNull()?.toDomain() ?: return@launch
+        viewModelScope.launch { modifyOrder(orderId, transform) }
+    }
+
+    // Чтение и запись в одной транзакции: следующее нажатие увидит уже изменённый заказ
+    private suspend fun modifyOrder(orderId: String, transform: (Order) -> Order) {
+        database.withTransaction {
+            val current = orderDao.observeOrderById(orderId).firstOrNull()?.toDomain()
+                ?: return@withTransaction
             val updated = transform(current).copy(createdAtMillis = current.createdAtMillis)
             if (updated != current) {
                 orderDao.saveOrderWithItem(updated.toEntity(), updated.toPrimaryItemEntity())

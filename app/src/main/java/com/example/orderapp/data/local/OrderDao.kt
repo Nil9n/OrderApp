@@ -31,8 +31,8 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE id = :orderId LIMIT 1")
     fun observeOrderById(orderId: String): Flow<OrderEntity?>
 
-    @Query("SELECT id FROM orders")
-    suspend fun getAllOrderIds(): List<String>
+    @Query("SELECT MAX(CAST(id AS INTEGER)) FROM orders")
+    suspend fun getMaxOrderNumber(): Int?
 
     @Query("SELECT COUNT(*) FROM orders")
     suspend fun countOrders(): Int
@@ -40,8 +40,9 @@ interface OrderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOrder(order: OrderEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertOrders(orders: List<OrderEntity>)
+    // Для новых заказов: при совпадении ID будет ошибка, а не тихая перезапись
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOrder(order: OrderEntity)
 
     @Update
     suspend fun updateOrder(order: OrderEntity)

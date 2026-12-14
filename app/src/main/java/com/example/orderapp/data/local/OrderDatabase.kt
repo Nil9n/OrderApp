@@ -38,6 +38,24 @@ abstract class OrderDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_order_items_orderId ON order_items(orderId)"
                 )
+                // Позиции для заказов, созданных в версии 1
+                db.execSQL(
+                    """
+                    INSERT INTO order_items (orderId, productTitle, quantity, priceRub)
+                    SELECT id, COALESCE(catalogProductTitle, title), items, unitPrice FROM orders
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS catalog_cache (
+                        id INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        priceRub INTEGER NOT NULL,
+                        cachedAtMillis INTEGER NOT NULL,
+                        PRIMARY KEY(id)
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }
