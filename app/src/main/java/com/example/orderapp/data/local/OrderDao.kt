@@ -5,8 +5,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import androidx.room.Update
 import com.example.orderapp.model.OrderStatus
+import com.example.orderapp.model.OrderSummary
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -44,9 +44,6 @@ interface OrderDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertOrder(order: OrderEntity)
 
-    @Update
-    suspend fun updateOrder(order: OrderEntity)
-
     @Query("DELETE FROM orders WHERE id = :orderId")
     suspend fun deleteOrderById(orderId: String)
 
@@ -72,8 +69,19 @@ interface OrderDao {
     @Query("SELECT * FROM catalog_cache ORDER BY id ASC")
     suspend fun getCatalogCacheOnce(): List<CatalogCacheEntity>
 
+    // Время последнего успешного ответа сервера, переживает перезапуск приложения
     @Query("SELECT MAX(cachedAtMillis) FROM catalog_cache")
-    suspend fun getLastCatalogSyncMillis(): Long?
+    fun observeLastCatalogSyncMillis(): Flow<Long?>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS orderCount,
+               COALESCE(SUM(items * unitPrice), 0) AS totalSum,
+               COALESCE(SUM(paidAmount), 0) AS paidSum
+        FROM orders
+        """
+    )
+    fun observeSummary(): Flow<OrderSummary>
 
     @Query("DELETE FROM catalog_cache")
     suspend fun clearCatalogCache()

@@ -67,6 +67,10 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.androidx.room.testing)
 
+    // Retrofit
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.kotlinx.serialization)
+
     // Hilt
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

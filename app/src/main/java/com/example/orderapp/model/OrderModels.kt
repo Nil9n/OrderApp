@@ -175,16 +175,37 @@ data class Order(
     )
 }
 
+data class OrderSummary(
+    val orderCount: Int = 0,
+    val totalSum: Int = 0,
+    val paidSum: Int = 0
+)
+
+// Поиск по названию заказа и товара; ignoreCase работает и для кириллицы
+fun Order.matches(query: String): Boolean {
+    val text = query.trim()
+    return text.isEmpty() ||
+            title.contains(text, ignoreCase = true) ||
+            catalogProductTitle?.contains(text, ignoreCase = true) == true
+}
+
 data class OrderListUiState(
     val orders: List<Order> = emptyList(),
+    val summary: OrderSummary = OrderSummary(),
     val selectedStatusFilter: OrderStatus? = null,
     val selectedSortKey: String = "newest",
     val simulationModeName: String = "Normal",
-    val catalogState: CatalogUiState = CatalogUiState.Idle,
-    val statusBanner: String? = null
+    val catalogState: CatalogUiState = CatalogUiState.Idle
 )
 
+sealed interface OrderDetailState {
+    data object Loading : OrderDetailState
+    data class Found(val order: Order) : OrderDetailState
+    data object NotFound : OrderDetailState
+}
+
 sealed interface OrderAction {
+    data class ChangeSearchQuery(val query: String) : OrderAction
     data class SelectStatusFilter(val status: OrderStatus?) : OrderAction
     data class SelectSortOption(val sortKey: String) : OrderAction
     data class SelectSimulationMode(val modeName: String) : OrderAction

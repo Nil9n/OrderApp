@@ -15,18 +15,17 @@ sealed interface CatalogErrorKind {
 
 sealed interface CatalogUiState {
     data object Idle : CatalogUiState
-    data object Loading : CatalogUiState
+    data class Loading(val attempt: Int = 1) : CatalogUiState
     data class Success(
         val items: List<CatalogItem>,
-        val fromCache: Boolean = false,
-        val isStale: Boolean = false,
-        val cachedAtMillis: Long? = null,
+        val lastSyncMillis: Long?,
+        val isRefreshing: Boolean = false,
+        // Не null, если последнее обновление не удалось и показаны сохранённые данные
         val warningMessage: String? = null
     ) : CatalogUiState
     data class Error(
         val message: String,
         val errorKind: CatalogErrorKind,
-        val attemptsMade: Int,
-        val canRetry: Boolean = true
+        val attemptsMade: Int
     ) : CatalogUiState
 }

@@ -22,12 +22,17 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -36,11 +41,12 @@ import com.example.orderapp.model.CatalogUiState
 import com.example.orderapp.model.Order
 import com.example.orderapp.model.OrderAction
 import com.example.orderapp.model.OrderStatus
+import com.example.orderapp.model.OrderSummary
 import com.example.orderapp.network.NetworkSimulationMode
 import com.example.orderapp.viewmodel.OrderSortOption
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.delay
+
+private const val STALE_AFTER_MS = 15 * 60 * 1000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,11 +56,15 @@ fun OrderListScreen(
     selectedSortKey: String,
     simulationModeName: String,
     catalogState: CatalogUiState,
-    statusBanner: String?,
+    summary: OrderSummary,
+    searchQuery: String,
     onAction: (OrderAction) -> Unit,
     onOpenOrder: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Обычное Compose-состояние: текст в поле должен меняться сразу, без задержки поиска
+    var searchText by rememberSaveable { mutableStateOf(searchQuery) }
+
     val selectedSort = OrderSortOption.entries.find { it.key == selectedSortKey }
         ?: OrderSortOption.Newest
     val selectedSimMode = NetworkSimulationMode.entries.find { it.name == simulationModeName }
@@ -63,7 +73,7 @@ fun OrderListScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(title = { Text("Заказы (${orders.size})") })
+            TopAppBar(title = { Text("Заказы") })
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { onAction(OrderAction.AddOrder) }) {
@@ -82,10 +92,13 @@ fun OrderListScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "summary_card") {
+                SummaryCard(summary)
+            }
+
             item(key = "catalog_status_card") {
                 CatalogStatusCard(
                     catalogState = catalogState,
-                    statusBanner = statusBanner,
                     selectedSimMode = selectedSimMode,
                     onSelectSimMode = { mode ->
                         onAction(OrderAction.SelectSimulationMode(mode.name))
@@ -106,6 +119,42 @@ fun OrderListScreen(
                         onAction(OrderAction.SelectSortOption(sort.key))
                     }
                 )
+            }
+
+            item(key = "search_field") {
+                OutlinedTextField(
+                    value = searchText,
+                    onValueChange = {
+                        searchText = it
+                        onAction(OrderAction.ChangeSearchQuery(it))
+                    },
+                    label = { Text("Поиск по названию заказа или товара") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            item(key = "list_header") {
+                Column {
+                    LastSyncText((catalogState as? CatalogUiState.Success)?.lastSyncMillis)
+                    if (catalogState is CatalogUiState.Error ||
+                        (catalogState as? CatalogUiState.Success)?.warningMessage != null
+                    ) {
+                        Text(
+                            text = "Свежих данных нет",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(
+                        text = if (orders.isEmpty()) {
+                            "Ничего не найдено"
+                        } else {
+                            "Показано: ${orders.size} из ${summary.orderCount}"
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
 
             items(orders, key = { it.id }) { order ->
@@ -177,6 +226,24 @@ fun OrderListScreen(
 }
 
 @Composable
+private fun LastSyncText(lastSyncMillis: Long?) {
+    // Надпись пересчитывается сама, пока экран открыт
+    val now by produceState(System.currentTimeMillis(), lastSyncMillis) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(10_000)
+        }
+    }
+    val text = if (lastSyncMillis == null) {
+        "Данные с сервера ещё не приходили"
+    } else {
+        val stale = if (now - lastSyncMillis > STALE_AFTER_MS) " (кэш устарел)" else ""
+        "Обновлено: ${formatRelativeTime(lastSyncMillis, now)}$stale"
+    }
+    Text(text = text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+}
+
+@Composable
 private fun FilterAndSortCard(
     selectedStatus: OrderStatus?,
     selectedSort: OrderSortOption,
@@ -242,7 +309,6 @@ private fun FilterAndSortCard(
 @Composable
 private fun CatalogStatusCard(
     catalogState: CatalogUiState,
-    statusBanner: String?,
     selectedSimMode: NetworkSimulationMode,
     onSelectSimMode: (NetworkSimulationMode) -> Unit,
     onRetry: () -> Unit,
@@ -294,14 +360,18 @@ private fun CatalogStatusCard(
                     }
                 }
 
-                CatalogUiState.Loading -> {
+                is CatalogUiState.Loading -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CircularProgressIndicator(strokeWidth = 2.5.dp)
                         Text(
-                            text = statusBanner ?: "Загрузка каталога товаров с сервера...",
+                            text = if (catalogState.attempt > 1) {
+                                "Повторная попытка #${catalogState.attempt}..."
+                            } else {
+                                "Загрузка каталога товаров с сервера..."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
@@ -309,41 +379,25 @@ private fun CatalogStatusCard(
                 }
 
                 is CatalogUiState.Success -> {
-                    val formattedTime = remember(catalogState.cachedAtMillis) {
-                        catalogState.cachedAtMillis?.let { millis ->
-                            SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(millis))
-                        }
-                    }
                     Text(
-                        text = if (catalogState.fromCache) {
+                        text = if (catalogState.warningMessage != null) {
                             "Каталог из кэша: ${catalogState.items.size} позиций"
                         } else {
-                            "Каталог загружен: ${catalogState.items.size} позиций"
+                            "Каталог: ${catalogState.items.size} позиций"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    formattedTime?.let { timeStr ->
-                        val staleSuffix = if (catalogState.isStale) " (кэш устарел)" else ""
-                        Text(
-                            text = "Обновлён: $timeStr$staleSuffix",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
                     catalogState.warningMessage?.let { warning ->
                         Text(
-                            text = warning,
+                            text = "$warning. Показаны сохранённые данные",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.Medium
                         )
                     }
-                    statusBanner?.let {
-                        Text(text = it, style = MaterialTheme.typography.bodySmall)
-                    }
-                    OutlinedButton(onClick = onRefresh) {
-                        Text("Обновить каталог")
+                    OutlinedButton(onClick = onRefresh, enabled = !catalogState.isRefreshing) {
+                        Text(if (catalogState.isRefreshing) "Обновляется..." else "Обновить каталог")
                     }
                 }
 

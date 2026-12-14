@@ -26,27 +26,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.orderapp.model.CatalogItem
 import com.example.orderapp.model.CatalogUiState
 import com.example.orderapp.model.MIN_ORDER_SUM
-import com.example.orderapp.model.Order
 import com.example.orderapp.model.OrderAction
+import com.example.orderapp.model.OrderDetailState
 import com.example.orderapp.model.OrderStatus
+import com.example.orderapp.model.OrderSummary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrderScreen(
-    order: Order?,
+    detailState: OrderDetailState,
+    summary: OrderSummary,
     catalogState: CatalogUiState = CatalogUiState.Idle,
-    catalogItems: List<CatalogItem> = emptyList(),
-    statusBanner: String? = null,
     onAction: (OrderAction) -> Unit,
     onNavigateBack: () -> Unit
 ) {
+    val order = (detailState as? OrderDetailState.Found)?.order
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(order?.title ?: "Заказ не найден") },
+                title = {
+                    Text(
+                        order?.title
+                            ?: if (detailState is OrderDetailState.Loading) "Загрузка..." else "Заказ не найден"
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Text(
@@ -66,9 +72,14 @@ fun OrderScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Заказ не найден.")
-                Button(onClick = onNavigateBack) {
-                    Text("Назад")
+                SummaryCard(summary)
+                if (detailState is OrderDetailState.Loading) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Этого заказа больше нет: он удалён или не найден.")
+                    Button(onClick = onNavigateBack) {
+                        Text("Вернуться к списку")
+                    }
                 }
             }
             return@Scaffold
@@ -82,6 +93,8 @@ fun OrderScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            SummaryCard(summary)
+
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = if (order.isSpecial) {
@@ -146,14 +159,14 @@ fun OrderScreen(
                                 }
                             }
 
-                            CatalogUiState.Loading -> {
+                            is CatalogUiState.Loading -> {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     CircularProgressIndicator(strokeWidth = 2.5.dp)
                                     Text(
-                                        text = statusBanner ?: "Загрузка каталога...",
+                                        text = "Загрузка каталога...",
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
@@ -191,11 +204,11 @@ fun OrderScreen(
                                 }
 
                                 Text(
-                                    text = "Доступно позиций: ${catalogItems.size}",
+                                    text = "Доступно позиций: ${catalogState.items.size}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
 
-                                catalogItems.forEachIndexed { index, item ->
+                                catalogState.items.forEachIndexed { index, item ->
                                     val isSelected = order.catalogProductTitle == item.title
                                     OutlinedButton(
                                         onClick = { onAction(OrderAction.SelectCatalogItem(order.id, item)) },
